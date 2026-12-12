@@ -16,7 +16,7 @@ React + Vite + Supabase Edge Function application for a shared online Christmas 
 
 Name-only selection is not identity verification. A person who knows another participant's name could select it before the real participant does. The system prevents the same name from drawing twice, but it cannot prove who is using that name. This is the trade-off requested for a no-login, name-only experience.
 
-The organizer management key is not a participant login. It protects event administration. Do not share it with participants.
+The organizer password is not a participant login. It protects event administration. Do not share it with participants.
 
 ## 1. Create a Supabase project
 
@@ -35,7 +35,7 @@ The schema enables RLS and denies direct browser access to all tables. The brows
 
 ## 3. Configure the Edge Function
 
-Install the Supabase CLI and sign in, then link your project. The ZIP includes `supabase/config.toml`, which disables the built-in JWT check for this login-free function; the function itself checks the organizer management key for admin actions.
+Install the Supabase CLI and sign in, then link your project. The ZIP includes `supabase/config.toml`, which disables the built-in JWT check for this login-free function; the function itself checks the organizer password for admin actions.
 
 ```bash
 npm install
@@ -43,10 +43,10 @@ npx supabase login
 npx supabase link --project-ref YOUR_PROJECT_REF
 ```
 
-Set the Edge Function secrets. Choose a long, random organizer management key and keep it private:
+Set the Edge Function secrets. Choose a strong, unique organizer password and keep it private:
 
 ```bash
-npx supabase secrets set BUNUTAN_ADMIN_KEY="YOUR_LONG_RANDOM_PRIVATE_KEY"
+npx supabase secrets set BUNUTAN_ADMIN_PASSWORD="YOUR_LONG_RANDOM_PRIVATE_KEY"
 ```
 
 Supabase provides `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` to Edge Functions automatically. Never put the service role key in `.env` or frontend code.
@@ -57,7 +57,7 @@ Deploy the function:
 npx supabase functions deploy bunutan-api --no-verify-jwt
 ```
 
-`--no-verify-jwt` is intentional because participant access is login-free. The function itself enforces the organizer management key for every admin action. Public actions expose event/participant status and one-time result claiming only.
+`--no-verify-jwt` is intentional because participant access is login-free. The function itself enforces the organizer password for every admin action. Public actions expose event/participant status and one-time result claiming only.
 
 ## 4. Configure React
 
@@ -77,7 +77,7 @@ npm install
 npm run dev
 ```
 
-Open the Vite local URL. Create an event and enter your organizer management key. Add participants and exclusions, then generate the draw. Copy the event URL and send it to the group.
+Open the Vite local URL. Create an event and enter your organizer password. Add participants and exclusions, then generate the draw. Copy the event URL and send it to the group.
 
 ## 6. Deploy
 
@@ -101,6 +101,6 @@ The matching algorithm uses randomized backtracking to find a complete one-to-on
 - Anyone with the event URL can view participant names and draw status.
 - A participant's result is returned only by the server-side draw action. The full assignment table is never returned to participant requests.
 - A draw is marked claimed before its recipient is returned. If the browser closes or loses the response after the claim succeeds, that participant cannot draw again; the organizer must handle recovery/reset.
-- Reset clears all assignments and draw statuses. It is protected by the organizer management key.
-- The organizer management key is a shared secret. Anyone who obtains it can administer the event. Rotate it by changing the `BUNUTAN_ADMIN_KEY` Edge Function secret.
+- Reset clears all assignments and draw statuses. It is protected by the organizer password.
+- The organizer password is a shared secret. Anyone who obtains it can administer the event. Rotate it by changing the `BUNUTAN_ADMIN_PASSWORD` Edge Function secret.
 - This implementation is suitable for a small private event, but name-only participation is not strong identity verification. For stronger protection, use per-participant PINs or unique personal links.

@@ -68,8 +68,8 @@ Deno.serve(async (req) => {
   try {
     const url = Deno.env.get("SUPABASE_URL");
     const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-    const adminKey = Deno.env.get("BUNUTAN_ADMIN_KEY");
-    if (!url || !serviceKey || !adminKey) return json({ error: "Server configuration is incomplete." }, 500);
+    const adminPassword = Deno.env.get("BUNUTAN_ADMIN_PASSWORD");
+    if (!url || !serviceKey || !adminPassword) return json({ error: "Server configuration is incomplete." }, 500);
 
     const supabase = createClient(url, serviceKey, {
       auth: { autoRefreshToken: false, persistSession: false },
@@ -81,7 +81,7 @@ Deno.serve(async (req) => {
         action === "addParticipant" || action === "removeParticipant" ||
         action === "addExclusion" || action === "removeExclusion" ||
         action === "generateDraw" || action === "resetDraw") {
-      if (body.adminKey !== adminKey) return json({ error: "Organizer key is incorrect." }, 401);
+      if (body.adminPassword !== adminPassword) return json({ error: "Organizer password is incorrect." }, 401);
     }
 
     if (action === "createEvent") {

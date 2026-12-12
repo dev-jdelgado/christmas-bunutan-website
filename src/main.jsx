@@ -11,7 +11,7 @@ function App() {
   const [exclusions, setExclusions] = useState([]);
   const [assignments, setAssignments] = useState([]);
   const [tab, setTab] = useState("draw");
-  const [adminKey, setAdminKey] = useState(sessionStorage.getItem("bunutan_admin_key") || "");
+  const [adminPassword, setAdminPassword] = useState(sessionStorage.getItem("bunutan_admin_password") || "");
   const [adminUnlocked, setAdminUnlocked] = useState(false);
   const [newName, setNewName] = useState("");
   const [giver, setGiver] = useState("");
@@ -34,8 +34,8 @@ function App() {
     setName(data.event.name);
     setBudget(data.event.budget);
   };
-  const refreshAdmin = async (id = eventId, key = adminKey) => {
-    const data = await api("adminList", { eventId: id, adminKey: key });
+  const refreshAdmin = async (id = eventId, key = adminPassword) => {
+    const data = await api("adminList", { eventId: id, adminPassword: key });
     setEvent(data.event);
     setParticipants(data.participants || []);
     setExclusions(data.exclusions || []);
@@ -43,7 +43,7 @@ function App() {
     setName(data.event.name);
     setBudget(data.event.budget);
     setAdminUnlocked(true);
-    sessionStorage.setItem("bunutan_admin_key", key);
+    sessionStorage.setItem("bunutan_admin_password", key);
   };
 
   useEffect(() => {
@@ -59,37 +59,37 @@ function App() {
   };
 
   const createEvent = () => run(async () => {
-    if (!adminKey.trim()) throw new Error("Enter your organizer management key.");
-    const data = await api("createEvent", { name, budget, adminKey });
+    if (!adminPassword.trim()) throw new Error("Enter your organizer password.");
+    const data = await api("createEvent", { name, budget, adminPassword });
     const id = data.event.id;
     setEventId(id);
     history.replaceState({}, "", `${location.pathname}?event=${id}`);
-    await refreshAdmin(id, adminKey);
+    await refreshAdmin(id, adminPassword);
     setTab("admin");
   }, "Your event has been created. Add participants and generate the draw.");
 
   const addParticipant = () => run(async () => {
-    await api("addParticipant", { eventId, adminKey, name: newName.trim() });
+    await api("addParticipant", { eventId, adminPassword, name: newName.trim() });
     setNewName(""); await refreshAdmin();
   });
   const removeParticipant = (person) => run(async () => {
-    await api("removeParticipant", { eventId, adminKey, name: person }); await refreshAdmin();
+    await api("removeParticipant", { eventId, adminPassword, name: person }); await refreshAdmin();
   });
   const addExclusion = () => run(async () => {
-    await api("addExclusion", { eventId, adminKey, giver, recipient }); setGiver(""); setRecipient(""); await refreshAdmin();
+    await api("addExclusion", { eventId, adminPassword, giver, recipient }); setGiver(""); setRecipient(""); await refreshAdmin();
   });
   const removeExclusion = (id) => run(async () => {
-    await api("removeExclusion", { eventId, adminKey, exclusionId: id }); await refreshAdmin();
+    await api("removeExclusion", { eventId, adminPassword, exclusionId: id }); await refreshAdmin();
   });
   const saveEvent = () => run(async () => {
-    await api("updateEvent", { eventId, adminKey, name, budget }); await refreshAdmin();
+    await api("updateEvent", { eventId, adminPassword, name, budget }); await refreshAdmin();
   }, "Event settings saved.");
   const generate = () => run(async () => {
-    await api("generateDraw", { eventId, adminKey }); await refreshAdmin();
+    await api("generateDraw", { eventId, adminPassword }); await refreshAdmin();
   }, "Bunutan generated and locked. Share the event link with everyone.");
   const reset = () => {
     if (!confirm("Reset the bunutan? All assignments and draw statuses will be cleared.")) return;
-    run(async () => { await api("resetDraw", { eventId, adminKey }); await refreshAdmin(); }, "Draw reset. You can now edit participants and exclusions.");
+    run(async () => { await api("resetDraw", { eventId, adminPassword }); await refreshAdmin(); }, "Draw reset. You can now edit participants and exclusions.");
   };
   const draw = () => run(async () => {
     if (!selectedName) throw new Error("Please select your name.");
@@ -134,7 +134,7 @@ function App() {
         <p className="intro">Create the event once, then share its link with everyone joining the exchange.</p>
         <label className="field-label">EVENT NAME</label><input value={name} onChange={e=>setName(e.target.value)} placeholder="Christmas Party 2026"/>
         <label className="field-label">GIFT BUDGET (PHP)</label><input value={budget} onChange={e=>setBudget(e.target.value)} inputMode="numeric"/>
-        <label className="field-label">PRIVATE ORGANIZER MANAGEMENT KEY</label><input type="password" value={adminKey} onChange={e=>setAdminKey(e.target.value)} placeholder="Create a long private key"/>
+        <label className="field-label">ORGANIZER PASSWORD</label><input type="password" value={adminPassword} onChange={e=>setAdminPassword(e.target.value)} placeholder="Create a long password"/>
         <p className="helper">This is not a participant login. Keep the key private; it controls the event, participant list, and reset function.</p>
         <button className="primary-btn full" disabled={busy} onClick={createEvent}>Create Christmas bunutan <Gift size={18}/></button>
       </section> : tab === "draw" ? <section className="panel draw-panel">
@@ -149,7 +149,7 @@ function App() {
           <div className="progress"><span>{participants.filter(p=>p.drawn_at).length} of {participants.length} participants have drawn</span><div className="progress-track"><i style={{width:`${participants.length ? participants.filter(p=>p.drawn_at).length/participants.length*100 : 0}%`}}/></div></div>
         </div>}
       </section> : <section className="panel admin-panel">
-        {!adminUnlocked ? <div className="unlock-box"><div className="round-icon"><LockKeyhole size={27}/></div><h2>Organizer access</h2><p>Enter your private management key to manage this event.</p><label className="field-label">MANAGEMENT KEY</label><input type="password" value={adminKey} onChange={e=>setAdminKey(e.target.value)} placeholder="Enter organizer key"/><button className="primary-btn full" disabled={busy} onClick={openAdmin}>Unlock organizer controls <LockKeyhole size={17}/></button></div>
+        {!adminUnlocked ? <div className="unlock-box"><div className="round-icon"><LockKeyhole size={27}/></div><h2>Organizer access</h2><p>Enter your private password to manage this event.</p><label className="field-label">ORGANIZER PASSWORD</label><input type="password" value={adminPassword} onChange={e=>setAdminPassword(e.target.value)} placeholder="Enter organizer password"/><button className="primary-btn full" disabled={busy} onClick={openAdmin}>Unlock organizer controls <LockKeyhole size={17}/></button></div>
         : <>
           <div className="panel-heading"><div><span className="eyebrow">EVENT MANAGEMENT</span><h2>Organizer corner</h2></div><span className="admin-mark"><ShieldCheck size={19}/></span></div>
           <div className="form-grid"><div><label className="field-label">EVENT NAME</label><input value={name} onChange={e=>setName(e.target.value)}/></div><div><label className="field-label">GIFT BUDGET (PHP)</label><input value={budget} onChange={e=>setBudget(e.target.value)} inputMode="numeric"/></div></div>
@@ -168,8 +168,8 @@ function App() {
               {assignments.map(a=><div className="rule assignment" key={a.id}><span><b>{a.giver_name}</b> → {a.recipient_name}</span></div>)}
               <button className="secondary-btn" onClick={reset} disabled={busy}><RotateCcw size={16}/> Reset draw</button></>}
           </div>
-          <p className="admin-warning"><EyeOff size={14}/> Keep this management key private. Participants should only use the Participant bunutan tab.</p>
-          <button className="text-link" onClick={()=>{setAdminUnlocked(false);sessionStorage.removeItem("bunutan_admin_key");setAdminKey("");}}>Lock organizer controls</button>
+          <p className="admin-warning"><EyeOff size={14}/> Keep this password private. Participants should only use the Participant bunutan tab.</p>
+          <button className="text-link" onClick={()=>{setAdminUnlocked(false);sessionStorage.removeItem("bunutan_admin_password");setAdminPassword("");}}>Lock organizer controls</button>
         </>}
       </section>}
       <footer><span>MADE WITH <b>♥</b> FOR THE HOLIDAYS</span><span>🎄 MERRY CHRISTMAS!</span></footer>
