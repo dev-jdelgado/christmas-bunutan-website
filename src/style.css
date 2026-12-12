@@ -35,7 +35,7 @@ footer{display:flex;justify-content:space-between;padding:23px 4px 30px;color:#9
 
 
 /* Jose Mari Chan background accent */
-.app-shell::before{content:"";position:fixed;z-index:0;right:1;bottom:28%;width:min(34vw,330px);height:min(72vh,680px);background:url('/jose-mari-chan.png') right bottom/contain no-repeat;opacity:1;pointer-events:none;filter:saturate(.9)}
+.app-shell::before{content:"";position:fixed;z-index:0;bottom:28%;width:min(34vw,330px);height:min(72vh,680px);background:url('/jose-mari-chan.png') right bottom/contain no-repeat;opacity:1;pointer-events:none;filter:saturate(.9)}
 
 
 /* Add-gift modal */
