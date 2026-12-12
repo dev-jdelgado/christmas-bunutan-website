@@ -211,7 +211,7 @@ function App() {
           {addGiftModalOpen && <div className="wishlist-modal-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget)setAddGiftModalOpen(false);}}>
             <section className="wishlist-modal wishlist-manager-modal" role="dialog" aria-modal="true" aria-labelledby="wishlist-modal-title">
               <div className="wishlist-modal-header">
-                <div><span className="eyebrow">COMMUNITY CHRISTMAS WISHLIST</span><h2 id="wishlist-modal-title">Manage a wishlist</h2></div>
+                <div><span className="eyebrow">CHRISTMAS WISHLIST</span><h2 id="wishlist-modal-title">Manage a wishlist</h2></div>
                 <button className="wishlist-modal-close" type="button" aria-label="Close" onClick={()=>setAddGiftModalOpen(false)}><X size={19}/></button>
               </div>
               <label className="field-label" htmlFor="wishlist-participant-modal">SELECT PARTICIPANT NAME</label>
