@@ -121,6 +121,192 @@ Deno.serve(async (req) => {
       return json({ recipient });
     }
 
+    if (action === "getAllWishlists") {
+      const { data: event, error: eventError } = await supabase.from("bunutan_events")
+        .select("draw_generated").eq("id", eventId).maybeSingle();
+      if (eventError) throw eventError;
+      if (!event?.draw_generated) return json({ error: "Wishlists are available after the draw has been generated." }, 409);
+
+      const [{ data: participants, error: participantsError }, { data: items, error: itemsError }] = await Promise.all([
+        supabase.from("bunutan_participants").select("id,name").eq("event_id", eventId).order("name"),
+        supabase.from("bunutan_wishlist_items").select("id,participant_id,gift_name,online_shop_url,created_at").eq("event_id", eventId).order("created_at"),
+      ]);
+      if (participantsError || itemsError) throw participantsError || itemsError;
+
+      const itemsByParticipant = new Map<string, { id: string; gift_name: string; online_shop_url: string | null; created_at: string }[]>();
+      for (const item of items || []) {
+        const current = itemsByParticipant.get(item.participant_id) || [];
+        current.push({ id: item.id, gift_name: item.gift_name, online_shop_url: item.online_shop_url, created_at: item.created_at });
+        itemsByParticipant.set(item.participant_id, current);
+      }
+      const wishlists = (participants || []).map((participant) => ({
+        participantId: participant.id,
+        participantName: participant.name,
+        items: itemsByParticipant.get(participant.id) || [],
+      }));
+      return json({ wishlists });
+    }
+
+    if (action === "getWishlist") {
+      const name = String(body.name || "").trim();
+      if (!name) return json({ error: "Select your name to open your wishlist." }, 400);
+      const { data: event, error: eventError } = await supabase.from("bunutan_events")
+        .select("draw_generated").eq("id", eventId).maybeSingle();
+      if (eventError) throw eventError;
+      if (!event?.draw_generated) return json({ error: "Wishlists are available after the draw has been generated." }, 409);
+
+      const { data: participant, error: participantError } = await supabase.from("bunutan_participants")
+        .select("id,name").eq("event_id", eventId).eq("name", name).maybeSingle();
+      if (participantError) throw participantError;
+      if (!participant) return json({ error: "Participant not found for this event." }, 404);
+
+      const { data: assignment, error: assignmentError } = await supabase.from("bunutan_assignments")
+        .select("recipient_name").eq("event_id", eventId).eq("giver_name", participant.name).maybeSingle();
+      if (assignmentError) throw assignmentError;
+      if (!assignment) return json({ error: "No draw assignment was found for this participant." }, 404);
+
+      const { data: recipient, error: recipientError } = await supabase.from("bunutan_participants")
+        .select("id,name").eq("event_id", eventId).eq("name", assignment.recipient_name).maybeSingle();
+      if (recipientError) throw recipientError;
+      if (!recipient) return json({ error: "The assigned recipient could not be found." }, 404);
+
+      const [{ data: myWishlist, error: myError }, { data: recipientWishlist, error: recipientWishlistError }] = await Promise.all([
+        supabase.from("bunutan_wishlist_items").select("id,gift_name,online_shop_url,created_at").eq("event_id", eventId).eq("participant_id", participant.id).order("created_at"),
+        supabase.from("bunutan_wishlist_items").select("id,gift_name,online_shop_url,created_at").eq("event_id", eventId).eq("participant_id", recipient.id).order("created_at"),
+      ]);
+      if (myError || recipientWishlistError) throw myError || recipientWishlistError;
+      return json({ participantName: participant.name, recipientName: recipient.name, myWishlist: myWishlist || [], recipientWishlist: recipientWishlist || [] });
+    }
+
+    if (action === "addWishlistItem") {
+      const name = String(body.name || "").trim();
+      const giftName = String(body.giftName || "").trim();
+      const onlineShopUrl = String(body.onlineShopUrl || "").trim();
+      if (!name || !giftName) return json({ error: "Select your name and enter a gift name." }, 400);
+      if (giftName.length > 100) return json({ error: "Gift names must be 100 characters or fewer." }, 400);
+      if (onlineShopUrl) {
+        if (onlineShopUrl.length > 2048) return json({ error: "Online shop links must be 2,048 characters or fewer." }, 400);
+        try {
+          const parsedUrl = new URL(onlineShopUrl);
+          if (!["http:", "https:"].includes(parsedUrl.protocol)) throw new Error("unsupported protocol");
+        } catch {
+          return json({ error: "Enter a valid online shop URL starting with http:// or https://." }, 400);
+        }
+      }
+      const { data: event, error: eventError } = await supabase.from("bunutan_events")
+        .select("draw_generated").eq("id", eventId).maybeSingle();
+      if (eventError) throw eventError;
+      if (!event?.draw_generated) return json({ error: "Wishlists are available after the draw has been generated." }, 409);
+      const { data: participant, error: participantError } = await supabase.from("bunutan_participants")
+        .select("id,name").eq("event_id", eventId).eq("name", name).maybeSingle();
+      if (participantError) throw participantError;
+      if (!participant) return json({ error: "Participant not found for this event." }, 404);
+      const { data: assignment, error: assignmentError } = await supabase.from("bunutan_assignments")
+        .select("id").eq("event_id", eventId).eq("giver_name", participant.name).maybeSingle();
+      if (assignmentError) throw assignmentError;
+      if (!assignment) return json({ error: "No draw assignment was found for this participant." }, 404);
+      const { data, error } = await supabase.from("bunutan_wishlist_items")
+        .insert({ event_id: eventId, participant_id: participant.id, gift_name: giftName, online_shop_url: onlineShopUrl || null })
+        .select("id,gift_name,online_shop_url,created_at").single();
+      if (error?.code === "23505") return json({ error: "That gift is already on your wishlist." }, 409);
+      if (error) throw error;
+      return json({ item: data });
+    }
+
+    if (action === "updateWishlistItem") {
+      const name = String(body.name || "").trim();
+      const itemId = String(body.itemId || "").trim();
+      const giftName = String(body.giftName || "").trim();
+      const onlineShopUrl = String(body.onlineShopUrl || "").trim();
+      if (!name || !itemId || !giftName) return json({ error: "Select your name and enter a gift name." }, 400);
+      if (giftName.length > 100) return json({ error: "Gift names must be 100 characters or fewer." }, 400);
+      if (onlineShopUrl) {
+        if (onlineShopUrl.length > 2048) return json({ error: "Online shop links must be 2,048 characters or fewer." }, 400);
+        try {
+          const parsedUrl = new URL(onlineShopUrl);
+          if (!["http:", "https:"].includes(parsedUrl.protocol)) throw new Error("unsupported protocol");
+        } catch {
+          return json({ error: "Enter a valid online shop URL starting with http:// or https://." }, 400);
+        }
+      }
+      const { data: event, error: eventError } = await supabase.from("bunutan_events")
+        .select("draw_generated").eq("id", eventId).maybeSingle();
+      if (eventError) throw eventError;
+      if (!event?.draw_generated) return json({ error: "Wishlists are available after the draw has been generated." }, 409);
+      const { data: participant, error: participantError } = await supabase.from("bunutan_participants")
+        .select("id,name").eq("event_id", eventId).eq("name", name).maybeSingle();
+      if (participantError) throw participantError;
+      if (!participant) return json({ error: "Participant not found for this event." }, 404);
+      const { data: assignment, error: assignmentError } = await supabase.from("bunutan_assignments")
+        .select("id").eq("event_id", eventId).eq("giver_name", participant.name).maybeSingle();
+      if (assignmentError) throw assignmentError;
+      if (!assignment) return json({ error: "No draw assignment was found for this participant." }, 404);
+      const { data, error } = await supabase.from("bunutan_wishlist_items")
+        .update({ gift_name: giftName, online_shop_url: onlineShopUrl || null })
+        .eq("id", itemId).eq("event_id", eventId).eq("participant_id", participant.id)
+        .select("id,gift_name,online_shop_url,created_at").maybeSingle();
+      if (error?.code === "23505") return json({ error: "That gift is already on your wishlist." }, 409);
+      if (error) throw error;
+      if (!data) return json({ error: "Wishlist item not found for this participant." }, 404);
+      return json({ item: data });
+    }
+
+    if (action === "updateWishlistLink") {
+      const name = String(body.name || "").trim();
+      const itemId = String(body.itemId || "").trim();
+      const onlineShopUrl = String(body.onlineShopUrl || "").trim();
+      if (!name || !itemId) return json({ error: "Select your name and a wishlist item." }, 400);
+      if (onlineShopUrl) {
+        if (onlineShopUrl.length > 2048) return json({ error: "Online shop links must be 2,048 characters or fewer." }, 400);
+        try {
+          const parsedUrl = new URL(onlineShopUrl);
+          if (!["http:", "https:"].includes(parsedUrl.protocol)) throw new Error("unsupported protocol");
+        } catch {
+          return json({ error: "Enter a valid online shop URL starting with http:// or https://." }, 400);
+        }
+      }
+      const { data: event, error: eventError } = await supabase.from("bunutan_events")
+        .select("draw_generated").eq("id", eventId).maybeSingle();
+      if (eventError) throw eventError;
+      if (!event?.draw_generated) return json({ error: "Wishlists are available after the draw has been generated." }, 409);
+      const { data: participant, error: participantError } = await supabase.from("bunutan_participants")
+        .select("id,name").eq("event_id", eventId).eq("name", name).maybeSingle();
+      if (participantError) throw participantError;
+      if (!participant) return json({ error: "Participant not found for this event." }, 404);
+      const { data: assignment, error: assignmentError } = await supabase.from("bunutan_assignments")
+        .select("id").eq("event_id", eventId).eq("giver_name", participant.name).maybeSingle();
+      if (assignmentError) throw assignmentError;
+      if (!assignment) return json({ error: "No draw assignment was found for this participant." }, 404);
+      const { data, error } = await supabase.from("bunutan_wishlist_items").update({ online_shop_url: onlineShopUrl || null })
+        .eq("id", itemId).eq("event_id", eventId).eq("participant_id", participant.id)
+        .select("id,online_shop_url").maybeSingle();
+      if (error) throw error;
+      if (!data) return json({ error: "Wishlist item not found for this participant." }, 404);
+      return json({ item: data });
+    }
+
+    if (action === "removeWishlistItem") {
+      const name = String(body.name || "").trim();
+      const itemId = String(body.itemId || "").trim();
+      if (!name || !itemId) return json({ error: "Select your name and a wishlist item." }, 400);
+      const { data: event, error: eventError } = await supabase.from("bunutan_events")
+        .select("draw_generated").eq("id", eventId).maybeSingle();
+      if (eventError) throw eventError;
+      if (!event?.draw_generated) return json({ error: "Wishlists are available after the draw has been generated." }, 409);
+      const { data: participant, error: participantError } = await supabase.from("bunutan_participants")
+        .select("id,name").eq("event_id", eventId).eq("name", name).maybeSingle();
+      if (participantError) throw participantError;
+      if (!participant) return json({ error: "Participant not found for this event." }, 404);
+      const { data: assignment, error: assignmentError } = await supabase.from("bunutan_assignments")
+        .select("id").eq("event_id", eventId).eq("giver_name", participant.name).maybeSingle();
+      if (assignmentError) throw assignmentError;
+      if (!assignment) return json({ error: "No draw assignment was found for this participant." }, 404);
+      const { error } = await supabase.from("bunutan_wishlist_items").delete()
+        .eq("id", itemId).eq("event_id", eventId).eq("participant_id", participant.id);
+      if (error) throw error;
+      return json({ success: true });
+    }
+
     if (action === "adminList") {
       const [{ data: event, error: e1 }, { data: participants, error: e2 },
         { data: exclusions, error: e3 }, { data: assignments, error: e4 }] = await Promise.all([

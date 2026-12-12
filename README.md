@@ -1,106 +1,23 @@
-# Christmas Bunutan 2026 — Online Edition
+# Christmas Bunutan
 
-React + Vite + Supabase Edge Function application for a shared online Christmas exchange-gift draw.
+## Community wishlist update
 
-## What this version does
+The Wishlists tab is public to anyone with the event link. Participants select a name to add or remove gift names from that participant's list, and everyone can view every participant's wishlist.
 
-- Organizer creates an event and receives a shareable URL.
-- Organizer manages event name, budget, participants, and directed exclusions.
-- Organizer generates a one-to-one assignment and locks it.
-- Participants open the same event link, select their name, and draw once.
-- A database function atomically marks each participant as drawn and returns only that participant's recipient.
-- Organizer can see assignments from the protected organizer area.
-- Participants do not create accounts or enter passwords.
+**Privacy limitation:** name selection is not identity verification. Anyone with the event link can select another participant's name and edit that person's wishlist. Do not use this setup for sensitive information.
 
-## Important name-only limitation
+### Deploying the wishlist feature
 
-Name-only selection is not identity verification. A person who knows another participant's name could select it before the real participant does. The system prevents the same name from drawing twice, but it cannot prove who is using that name. This is the trade-off requested for a no-login, name-only experience.
+1. Keep your existing `.env` file and Supabase project.
+2. Run `npm install` and `npm run build`.
+3. Apply the additive migration with `npx supabase db push --remote`.
+4. Deploy the updated Edge Function with `npx supabase functions deploy bunutan-api --no-verify-jwt`.
+5. Commit and push the frontend changes to GitHub so Vercel can deploy them.
 
-The organizer password is not a participant login. It protects event administration. Do not share it with participants.
+The migration `202612120002_bunutan_wishlist.sql` creates the wishlist table. The new migration `202612120003_bunutan_wishlist_shop_links.sql` adds an optional URL column. Neither migration resets or recreates existing events, participants, assignments, or wishlist gift names. `supabase db push --remote` applies only migrations that are not yet recorded as applied.
 
-## 1. Create a Supabase project
+## Optional online shop links
 
-1. Open https://supabase.com and create a project.
-2. In Project Settings → API, copy the Project URL and anon/public key.
-3. Keep the service_role key private. It belongs only in Supabase Edge Function secrets.
+Participants can optionally add an HTTP(S) product or online shop URL alongside each gift name. The public Wishlists tab displays a **View online shop** link that opens in a new browser tab. Participants can add, edit, or remove a link on an existing gift item without deleting the gift name.
 
-## 2. Create the database schema
-
-In Supabase, open SQL Editor → New query.
-Copy and run the complete contents of:
-
-`supabase/migrations/202612120001_bunutan_schema.sql`
-
-The schema enables RLS and denies direct browser access to all tables. The browser calls the Edge Function instead. The included `supabase/config.toml` configures the function's JWT behavior for deployment.
-
-## 3. Configure the Edge Function
-
-Install the Supabase CLI and sign in, then link your project. The ZIP includes `supabase/config.toml`, which disables the built-in JWT check for this login-free function; the function itself checks the organizer password for admin actions.
-
-```bash
-npm install
-npx supabase login
-npx supabase link --project-ref YOUR_PROJECT_REF
-```
-
-Set the Edge Function secrets. Choose a strong, unique organizer password and keep it private:
-
-```bash
-npx supabase secrets set BUNUTAN_ADMIN_PASSWORD="YOUR_LONG_RANDOM_PRIVATE_KEY"
-```
-
-Supabase provides `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` to Edge Functions automatically. Never put the service role key in `.env` or frontend code.
-
-Deploy the function:
-
-```bash
-npx supabase functions deploy bunutan-api --no-verify-jwt
-```
-
-`--no-verify-jwt` is intentional because participant access is login-free. The function itself enforces the organizer password for every admin action. Public actions expose event/participant status and one-time result claiming only.
-
-## 4. Configure React
-
-Copy `.env.example` to `.env` and fill in:
-
-```env
-VITE_SUPABASE_URL=https://YOUR_PROJECT_REF.supabase.co
-VITE_SUPABASE_ANON_KEY=YOUR_SUPABASE_ANON_KEY
-```
-
-Use the anon/public key only. Never use the service_role key in the React app.
-
-## 5. Run locally
-
-```bash
-npm install
-npm run dev
-```
-
-Open the Vite local URL. Create an event and enter your organizer password. Add participants and exclusions, then generate the draw. Copy the event URL and send it to the group.
-
-## 6. Deploy
-
-Build:
-
-```bash
-npm run build
-```
-
-Deploy the `dist` folder to Vercel. Add the same two `VITE_` environment variables in Vercel Project Settings → Environment Variables, then redeploy.
-
-## Exclusion rules
-
-Exclusions are directional. If Alex must not draw Sam, add `Alex → Sam`. If neither should draw the other, also add `Sam → Alex`.
-
-The matching algorithm uses randomized backtracking to find a complete one-to-one matching. If the exclusions make a valid draw impossible, it reports an error instead of generating a partial assignment.
-
-## Operational notes
-
-- The event URL contains a UUID, which acts as an unlisted event identifier, not an authentication factor.
-- Anyone with the event URL can view participant names and draw status.
-- A participant's result is returned only by the server-side draw action. The full assignment table is never returned to participant requests.
-- A draw is marked claimed before its recipient is returned. If the browser closes or loses the response after the claim succeeds, that participant cannot draw again; the organizer must handle recovery/reset.
-- Reset clears all assignments and draw statuses. It is protected by the organizer password.
-- The organizer password is a shared secret. Anyone who obtains it can administer the event. Rotate it by changing the `BUNUTAN_ADMIN_PASSWORD` Edge Function secret.
-- This implementation is suitable for a small private event, but name-only participation is not strong identity verification. For stronger protection, use per-participant PINs or unique personal links.
+This is an additive migration: `202612120003_bunutan_wishlist_shop_links.sql` adds a nullable `online_shop_url` column to the existing wishlist table. It does not alter events, participants, assignments, or existing wishlist gift names.
