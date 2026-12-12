@@ -1,0 +1,233 @@
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { ...corsHeaders, "Content-Type": "application/json" },
+  });
+
+function shuffle<T>(items: T[]): T[] {
+  const result = [...items];
+  for (let i = result.length - 1; i > 0; i--) {
+    const bytes = new Uint32Array(1);
+    crypto.getRandomValues(bytes);
+    const j = bytes[0] % (i + 1);
+    [result[i], result[j]] = [result[j], result[i]];
+  }
+  return result;
+}
+
+function createMatching(names: string[], exclusions: { giver_name: string; recipient_name: string }[]) {
+  if (names.length < 2) throw new Error("Add at least two participants before generating the draw.");
+  const blocked = new Set(exclusions.map((x) => `${x.giver_name.toLocaleLowerCase()}::${x.recipient_name.toLocaleLowerCase()}`));
+  const randomOrder = shuffle(names);
+  const giverOrder = [...names].sort((a, b) => {
+    const count = (giver: string) => names.filter((n) =>
+      n.toLocaleLowerCase() !== giver.toLocaleLowerCase() &&
+      !blocked.has(`${giver.toLocaleLowerCase()}::${n.toLocaleLowerCase()}`)
+    ).length;
+    return count(a) - count(b);
+  });
+  const assignments: Record<string, string> = {};
+  const used = new Set<string>();
+
+  function visit(index: number): boolean {
+    if (index === giverOrder.length) return true;
+    const giver = giverOrder[index];
+    const candidates = randomOrder.filter((candidate) =>
+      candidate.toLocaleLowerCase() !== giver.toLocaleLowerCase() &&
+      !used.has(candidate.toLocaleLowerCase()) &&
+      !blocked.has(`${giver.toLocaleLowerCase()}::${candidate.toLocaleLowerCase()}`)
+    );
+    for (const recipient of candidates) {
+      assignments[giver] = recipient;
+      used.add(recipient.toLocaleLowerCase());
+      if (visit(index + 1)) return true;
+      delete assignments[giver];
+      used.delete(recipient.toLocaleLowerCase());
+    }
+    return false;
+  }
+
+  if (!visit(0)) {
+    throw new Error("No valid draw is possible with these exclusions. Remove one or more exclusion rules and try again.");
+  }
+  return assignments;
+}
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  if (req.method !== "POST") return json({ error: "Method not allowed." }, 405);
+
+  try {
+    const url = Deno.env.get("SUPABASE_URL");
+    const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    const adminKey = Deno.env.get("BUNUTAN_ADMIN_KEY");
+    if (!url || !serviceKey || !adminKey) return json({ error: "Server configuration is incomplete." }, 500);
+
+    const supabase = createClient(url, serviceKey, {
+      auth: { autoRefreshToken: false, persistSession: false },
+    });
+    const body = await req.json();
+    const { action, eventId } = body;
+
+    if (action === "createEvent" || action === "adminList" || action === "updateEvent" ||
+        action === "addParticipant" || action === "removeParticipant" ||
+        action === "addExclusion" || action === "removeExclusion" ||
+        action === "generateDraw" || action === "resetDraw") {
+      if (body.adminKey !== adminKey) return json({ error: "Organizer key is incorrect." }, 401);
+    }
+
+    if (action === "createEvent") {
+      const name = String(body.name || "Christmas Party 2026").trim();
+      const budget = String(body.budget || "500").trim();
+      if (!name) return json({ error: "Event name is required." }, 400);
+      const { data, error } = await supabase.from("bunutan_events").insert({ name, budget }).select("id,name,budget,draw_generated").single();
+      if (error) throw error;
+      return json({ event: data });
+    }
+
+    if (!eventId) return json({ error: "Event ID is required." }, 400);
+
+    if (action === "getEvent") {
+      const { data: event, error: eventError } = await supabase.from("bunutan_events")
+        .select("id,name,budget,draw_generated").eq("id", eventId).maybeSingle();
+      if (eventError) throw eventError;
+      if (!event) return json({ error: "This bunutan event could not be found." }, 404);
+      const { data: participants, error } = await supabase.from("bunutan_participants")
+        .select("name,drawn_at").eq("event_id", eventId).order("name");
+      if (error) throw error;
+      return json({ event, participants: participants || [] });
+    }
+
+    if (action === "draw") {
+      const name = String(body.name || "").trim();
+      if (!name) return json({ error: "Select your name first." }, 400);
+      const { data: event, error: eventError } = await supabase.from("bunutan_events")
+        .select("draw_generated").eq("id", eventId).maybeSingle();
+      if (eventError) throw eventError;
+      if (!event?.draw_generated) return json({ error: "The organizer has not generated the draw yet." }, 409);
+      const { data: recipient, error } = await supabase.rpc("claim_bunutan_result", {
+        p_event_id: eventId,
+        p_name: name,
+      });
+      if (error) return json({ error: error.message.includes("already drawn") ? "This participant has already drawn." : error.message }, 409);
+      return json({ recipient });
+    }
+
+    if (action === "adminList") {
+      const [{ data: event, error: e1 }, { data: participants, error: e2 },
+        { data: exclusions, error: e3 }, { data: assignments, error: e4 }] = await Promise.all([
+        supabase.from("bunutan_events").select("*").eq("id", eventId).single(),
+        supabase.from("bunutan_participants").select("*").eq("event_id", eventId).order("name"),
+        supabase.from("bunutan_exclusions").select("*").eq("event_id", eventId),
+        supabase.from("bunutan_assignments").select("*").eq("event_id", eventId).order("giver_name"),
+      ]);
+      if (e1 || e2 || e3 || e4) throw e1 || e2 || e3 || e4;
+      return json({ event, participants, exclusions, assignments });
+    }
+
+    if (action === "updateEvent") {
+      const { error } = await supabase.from("bunutan_events").update({
+        name: String(body.name || "").trim(),
+        budget: String(body.budget || "").trim(),
+      }).eq("id", eventId);
+      if (error) throw error;
+      return json({ success: true });
+    }
+
+    if (action === "addParticipant") {
+      const name = String(body.name || "").trim();
+      if (!name) return json({ error: "Participant name is required." }, 400);
+      const { data: event, error: eventError } = await supabase.from("bunutan_events")
+        .select("draw_generated").eq("id", eventId).single();
+      if (eventError) throw eventError;
+      if (event.draw_generated) return json({ error: "Reset the draw before changing participants." }, 409);
+      const { error } = await supabase.from("bunutan_participants").insert({ event_id: eventId, name });
+      if (error?.code === "23505") return json({ error: "That participant is already on the list." }, 409);
+      if (error) throw error;
+      return json({ success: true });
+    }
+
+    if (action === "removeParticipant") {
+      const { data: event, error: eventError } = await supabase.from("bunutan_events")
+        .select("draw_generated").eq("id", eventId).single();
+      if (eventError) throw eventError;
+      if (event.draw_generated) return json({ error: "Reset the draw before changing participants." }, 409);
+      const name = String(body.name || "").trim();
+      const { error } = await supabase.from("bunutan_participants").delete().eq("event_id", eventId).eq("name", name);
+      if (error) throw error;
+      return json({ success: true });
+    }
+
+    if (action === "addExclusion") {
+      const giver = String(body.giver || "").trim();
+      const recipient = String(body.recipient || "").trim();
+      if (!giver || !recipient || giver.toLocaleLowerCase() === recipient.toLocaleLowerCase()) {
+        return json({ error: "Choose two different participants." }, 400);
+      }
+      const { data: event, error: eventError } = await supabase.from("bunutan_events")
+        .select("draw_generated").eq("id", eventId).single();
+      if (eventError) throw eventError;
+      if (event.draw_generated) return json({ error: "Reset the draw before changing exclusions." }, 409);
+      const { error } = await supabase.from("bunutan_exclusions").insert({ event_id: eventId, giver_name: giver, recipient_name: recipient });
+      if (error?.code === "23505") return json({ error: "That exclusion already exists." }, 409);
+      if (error) throw error;
+      return json({ success: true });
+    }
+
+    if (action === "removeExclusion") {
+      const { data: event, error: eventError } = await supabase.from("bunutan_events")
+        .select("draw_generated").eq("id", eventId).single();
+      if (eventError) throw eventError;
+      if (event.draw_generated) return json({ error: "Reset the draw before changing exclusions." }, 409);
+      const { error } = await supabase.from("bunutan_exclusions").delete().eq("id", body.exclusionId).eq("event_id", eventId);
+      if (error) throw error;
+      return json({ success: true });
+    }
+
+    if (action === "generateDraw") {
+      const { data: event, error: eventError } = await supabase.from("bunutan_events")
+        .select("draw_generated").eq("id", eventId).single();
+      if (eventError) throw eventError;
+      if (event.draw_generated) return json({ error: "The draw has already been generated. Reset it first if you need to start over." }, 409);
+      const [{ data: participants, error: pError }, { data: exclusions, error: xError }] = await Promise.all([
+        supabase.from("bunutan_participants").select("name").eq("event_id", eventId),
+        supabase.from("bunutan_exclusions").select("giver_name,recipient_name").eq("event_id", eventId),
+      ]);
+      if (pError || xError) throw pError || xError;
+      const names = (participants || []).map((p) => p.name);
+      const mapping = createMatching(names, exclusions || []);
+      const rows = Object.entries(mapping).map(([giver_name, recipient_name]) => ({ event_id: eventId, giver_name, recipient_name }));
+      const { error: insertError } = await supabase.from("bunutan_assignments").insert(rows);
+      if (insertError) throw insertError;
+      const { error: lockError } = await supabase.from("bunutan_events").update({ draw_generated: true }).eq("id", eventId).eq("draw_generated", false);
+      if (lockError) {
+        await supabase.from("bunutan_assignments").delete().eq("event_id", eventId);
+        throw lockError;
+      }
+      return json({ success: true, participantCount: names.length });
+    }
+
+    if (action === "resetDraw") {
+      const { error: aError } = await supabase.from("bunutan_assignments").delete().eq("event_id", eventId);
+      if (aError) throw aError;
+      const { error: pError } = await supabase.from("bunutan_participants").update({ drawn_at: null }).eq("event_id", eventId);
+      if (pError) throw pError;
+      const { error: eError } = await supabase.from("bunutan_events").update({ draw_generated: false }).eq("id", eventId);
+      if (eError) throw eError;
+      return json({ success: true });
+    }
+
+    return json({ error: "Unknown action." }, 400);
+  } catch (error) {
+    console.error(error);
+    return json({ error: error instanceof Error ? error.message : "Unexpected server error." }, 500);
+  }
+});

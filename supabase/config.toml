@@ -1,0 +1,4 @@
+project_id = "christmas-bunutan-online"
+
+[functions.bunutan-api]
+verify_jwt = false
